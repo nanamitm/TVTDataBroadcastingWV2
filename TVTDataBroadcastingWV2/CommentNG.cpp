@@ -4,6 +4,38 @@
 
 namespace {
 constexpr const wchar_t* kSection = L"NG";
+
+struct SedRule
+{
+    bool disabled = false; // 'S'
+    std::wstring pattern;
+    std::wstring format;
+};
+
+// "s{d}pattern{d}format{d}" with an optional trailing "g", where {d} is the
+// character after 's'. Same as ^([Ss])(.)([\s\S]+?)\2([\s\S]*?)\2g?$ (the
+// shortest non-empty pattern, then the shortest format), parsed by hand
+// because MSVC's std::wregex before 14.51 does not match characters from
+// U+0100 up against [\s\S], so Japanese patterns would never parse.
+bool ParseSedRule(const std::wstring& value, SedRule& rule)
+{
+    if (value.size() < 4 || (value[0] != L's' && value[0] != L'S')) return false;
+    const wchar_t delimiter = value[1];
+    for (size_t patternEnd = 3; patternEnd < value.size(); ++patternEnd) {
+        if (value[patternEnd] != delimiter) continue;
+        for (size_t formatEnd = patternEnd + 1; formatEnd < value.size(); ++formatEnd) {
+            if (value[formatEnd] != delimiter) continue;
+            const size_t rest = value.size() - formatEnd - 1;
+            if (rest == 0 || (rest == 1 && value.back() == L'g')) {
+                rule.disabled = value[0] == L'S';
+                rule.pattern = value.substr(2, patternEnd - 2);
+                rule.format = value.substr(patternEnd + 1, formatEnd - patternEnd - 1);
+                return true;
+            }
+        }
+    }
+    return false;
+}
 }
 
 std::string CommentNG::WideToUtf8(const std::wstring& w)
@@ -106,7 +138,6 @@ void CommentNG::LoadReplaces(const std::wstring& iniPath)
     // NicoJK互換: "Pattern{n} = s{区切り}正規表現{区切り}置換{区切り}g"。
     // 区切り文字は s の次の1文字。先頭が大文字 'S' のものは無効なパターンを表す。
     // 旧名の "Replace{n}" も受け付ける。処理順は {n} の昇順。
-    static const std::wregex reSed(LR"(^([Ss])(.)([\s\S]+?)\2([\s\S]*?)\2g?$)");
     for (const wchar_t* p = buf.data(); *p; p += wcslen(p) + 1) {
         std::wstring entry(p);
         auto eq = entry.find(L'=');
@@ -123,17 +154,17 @@ void CommentNG::LoadReplaces(const std::wstring& iniPath)
         if (endp == key.c_str() + prefixLen || (endp && *endp)) continue;
 
         const std::wstring val = entry.substr(eq + 1);
-        std::wsmatch m;
-        if (!std::regex_match(val, m, reSed)) {
+        SedRule sed;
+        if (!ParseSedRule(val, sed)) {
             if (!val.empty()) m_replaceErrors.push_back(key);
             continue;
         }
-        if (m[1].str() == L"S") continue; // 無効状態のパターン
+        if (sed.disabled) continue; // 無効状態のパターン
         try {
             ReplaceRule r;
             r.key = static_cast<int>(index);
-            r.re.assign(m[3].str());
-            r.fmt = m[4].str();
+            r.re.assign(sed.pattern);
+            r.fmt = sed.format;
             m_replaces.push_back(std::move(r));
         } catch (const std::regex_error&) {
             m_replaceErrors.push_back(key);

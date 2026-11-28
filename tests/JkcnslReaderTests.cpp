@@ -181,6 +181,28 @@ static void CheckPastFlagsFromStream(const std::wstring& executable)
         throw std::runtime_error("Past flags were not tracked per source");
 }
 
+// 改行のない壊れた出力は捨て、その後のコメントは受け取る。
+static void CheckOverlongLine(const std::wstring& executable)
+{
+    std::mutex mutex;
+    std::condition_variable changed;
+    std::vector<Comment> got;
+    JkcnslReader reader;
+    reader.SetCallback([&](std::vector<Comment> comments) {
+        std::lock_guard<std::mutex> lock(mutex);
+        for (auto& c : comments) got.push_back(std::move(c));
+        changed.notify_one();
+    });
+    if (!reader.Start(executable, "Llong")) throw std::runtime_error("Start failed");
+    {
+        std::unique_lock<std::mutex> lock(mutex);
+        if (!changed.wait_for(lock, std::chrono::seconds(5), [&] { return !got.empty(); }))
+            throw std::runtime_error("A comment after an overlong line was lost");
+    }
+    reader.Stop();
+    if (got.size() != 1 || got[0].text != "after") throw std::runtime_error("An overlong line was parsed");
+}
+
 int main(int argc, char**)
 {
     if (argc > 1) {
@@ -189,6 +211,17 @@ int main(int argc, char**)
         if (!command.empty() && command.back() == '\r') command.pop_back();
         if (command == "Lfail") std::cout << "!connection failed\r\n" << std::flush;
         else if (command == "Lexit") return 0;
+        else if (command.rfind("Lhandle ", 0) == 0) {
+            // The parent names an inheritable handle it did not mean to pass on.
+            HANDLE h = reinterpret_cast<HANDLE>(std::stoull(command.substr(8)));
+            DWORD flags = 0;
+            std::cout << "*opened\r\n" << (GetHandleInformation(h, &flags) ? "!leaked\r\n" : ".\r\n") << std::flush;
+        }
+        else if (command == "Llong") {
+            // A broken line without a newline must not stop later comments.
+            std::cout << "*opened\r\n-" << std::string(3 * 1024 * 1024, 'x') << "\r\n"
+                      << "-<chat date=\"101\" user_id=\"test\">after</chat>\r\n" << std::flush;
+        }
         else {
             // Repeated open/data markers must not create repeated connection logs.
             std::cout << "*opened\r\n*opened\r\n-data\r\n" << std::flush;
@@ -222,6 +255,16 @@ int main(int argc, char**)
         CheckPastChatTracking();
         CheckRoomLines();
         CheckPastFlagsFromStream(path);
+        {
+            // jkcnsl gets its three standard handles only, not every inheritable handle.
+            SECURITY_ATTRIBUTES inherit{ sizeof(inherit), nullptr, TRUE };
+            HANDLE stray = CreateEventW(&inherit, TRUE, FALSE, nullptr);
+            if (!stray) throw std::runtime_error("CreateEvent failed");
+            CheckStream(path, "Lhandle " + std::to_string(reinterpret_cast<uintptr_t>(stray)),
+                        { Status::Connected, Status::Disconnected });
+            CloseHandle(stray);
+        }
+        CheckOverlongLine(path);
         std::cout << "JkcnslReader status tests passed\n";
         return 0;
     } catch (const std::exception& error) {

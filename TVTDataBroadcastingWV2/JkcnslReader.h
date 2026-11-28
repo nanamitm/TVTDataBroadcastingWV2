@@ -106,6 +106,9 @@ private:
     std::atomic<bool> m_streamOpen{ false };
     PastChatTracker m_pastChat; // x_past_chat range state (worker thread only)
     std::string m_channel;
+    // A line longer than this is dropped up to its newline (worker thread only).
+    static constexpr size_t kMaxLineBytes = 1024 * 1024;
+    bool m_lineOverflow = false;
 
     void ReadLoop();
     void ProcessBuffer(const char* buf, DWORD size, std::string& lineBuf);

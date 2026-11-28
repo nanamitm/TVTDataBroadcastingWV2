@@ -269,6 +269,7 @@
     <ClInclude Include="JkcnslReader.h" />
     <ClInclude Include="JkcnslLogin.h" />
     <ClInclude Include="JkcnslSettings.h" />
+    <ClInclude Include="JkcnslProcess.h" />
     <ClInclude Include="JikkyoStreamTable.h" />
     <ClInclude Include="CommentLogWriter.h" />
     <ClInclude Include="CommentLogReader.h" />

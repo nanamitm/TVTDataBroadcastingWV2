@@ -1,10 +1,13 @@
 ﻿#include "pch.h"
 #include "JkcnslSettings.h"
+#include "JkcnslProcess.h"
 #include <vector>
 
 namespace {
 // 'q'を送った後の終了待ち。応答しない場合は強制終了する。
 constexpr DWORD kExitWaitMs = 1000;
+// 設定の出力は数行なので、これを超えるのは壊れた出力として読むのをやめる。
+constexpr size_t kMaxOutputBytes = 1024 * 1024;
 }
 
 /*static*/ bool JkcnslSettings::RunCommand(const std::wstring& jkcnslPath,
@@ -16,56 +19,19 @@ constexpr DWORD kExitWaitMs = 1000;
     if (command.find_first_of("\r\n") != std::string::npos) return false;
     if (GetFileAttributesW(jkcnslPath.c_str()) == INVALID_FILE_ATTRIBUTES) return false;
 
-    SECURITY_ATTRIBUTES sa{ sizeof(sa), nullptr, TRUE };
-
-    HANDLE hStdinRead = nullptr, hStdinWrite = nullptr;
-    if (!CreatePipe(&hStdinRead, &hStdinWrite, &sa, 0)) return false;
-    SetHandleInformation(hStdinWrite, HANDLE_FLAG_INHERIT, 0);
-
     // stdout via an overlapped named pipe so we can read with a timeout. jkcnsl
     // cancels in-flight commands when it sees 'q', so we must read the command's
     // terminator ('.'/'!'/'?') BEFORE sending 'q' (otherwise output is empty).
-    WCHAR pipeName[64];
-    swprintf_s(pipeName, L"\\\\.\\pipe\\tvtdbwv2set_%08x_%08x",
-               GetCurrentProcessId(), GetCurrentThreadId());
-    HANDLE hStdoutWrite = CreateNamedPipeW(pipeName, PIPE_ACCESS_OUTBOUND, 0, 1, 8192, 8192, 0, &sa);
-    if (hStdoutWrite == INVALID_HANDLE_VALUE) {
-        CloseHandle(hStdinRead); CloseHandle(hStdinWrite);
-        return false;
-    }
-    HANDLE hStdoutRead = CreateFileW(pipeName, GENERIC_READ, 0, nullptr, OPEN_EXISTING,
-                                     FILE_ATTRIBUTE_NORMAL | FILE_FLAG_OVERLAPPED, nullptr);
-    if (hStdoutRead == INVALID_HANDLE_VALUE) {
-        CloseHandle(hStdoutWrite);
-        CloseHandle(hStdinRead); CloseHandle(hStdinWrite);
-        return false;
-    }
+    JkcnslProcess::Pipes pipes;
+    if (!JkcnslProcess::CreatePipes(L"tvtdbwv2set", pipes)) return false;
 
     WCHAR args[64];
     swprintf_s(args, L" -p %u", GetCurrentProcessId());
-    std::wstring cmdline = L"\"" + jkcnslPath + L"\"" + args;
-
-    STARTUPINFOW si{};
-    si.cb         = sizeof(si);
-    si.dwFlags    = STARTF_USESTDHANDLES;
-    si.hStdInput  = hStdinRead;
-    si.hStdOutput = hStdoutWrite;
-    si.hStdError  = CreateFileW(L"nul", GENERIC_WRITE, 0, &sa, OPEN_EXISTING, 0, nullptr);
-
     PROCESS_INFORMATION pi{};
-    BOOL created = CreateProcessW(nullptr, cmdline.data(), nullptr, nullptr,
-                                  TRUE, CREATE_NO_WINDOW, nullptr, nullptr, &si, &pi);
-
-    if (si.hStdError && si.hStdError != INVALID_HANDLE_VALUE) CloseHandle(si.hStdError);
-    CloseHandle(hStdinRead);
-    CloseHandle(hStdoutWrite); // jkcnsl owns the write end; needed for EOF on exit
-
-    if (!created) {
-        CloseHandle(hStdinWrite);
-        CloseHandle(hStdoutRead);
-        return false;
-    }
+    if (!JkcnslProcess::Launch(L"\"" + jkcnslPath + L"\"" + args, pipes, pi)) return false;
     CloseHandle(pi.hThread);
+    HANDLE hStdinWrite = JkcnslProcess::Pipes::Release(pipes.parentStdin);
+    HANDLE hStdoutRead = JkcnslProcess::Pipes::Release(pipes.parentStdout);
 
     // 1) Send the command only (no 'q' yet).
     {
@@ -105,6 +71,7 @@ constexpr DWORD kExitWaitMs = 1000;
         }
         if (!GetOverlappedResult(hStdoutRead, &ol, &rd, FALSE) || rd == 0) break;
         buf.append(rb, rd);
+        if (buf.size() > kMaxOutputBytes) break;
 
         // Look for any terminator at a line start.
         size_t s = 0;

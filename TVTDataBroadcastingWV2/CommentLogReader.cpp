@@ -2,6 +2,7 @@
 #include "CommentLogReader.h"
 #include "JkcnslReader.h"
 #include <algorithm>
+#include <string_view>
 #include <unordered_set>
 
 bool CommentLogReader::Configure(const std::wstring& folder, int jkID)
@@ -150,6 +151,55 @@ bool CommentLogReader::ReadMore()
     return true;
 }
 
+/*static*/ long long CommentLogReader::FindStartOffset(const std::wstring& path, time_t t)
+{
+    HANDLE h = CreateFileW(path.c_str(), GENERIC_READ,
+                           FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr,
+                           OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (h == INVALID_HANDLE_VALUE) return 0;
+    LARGE_INTEGER size{};
+    if (!GetFileSizeEx(h, &size)) { CloseHandle(h); return 0; }
+
+    // The date of the first whole <chat> line starting after offset, and where it starts.
+    char window[8 * 1024];
+    auto probe = [&](long long offset, long long& lineStart, time_t& date) {
+        LARGE_INTEGER at{};
+        at.QuadPart = offset;
+        DWORD read = 0;
+        if (!SetFilePointerEx(h, at, nullptr, FILE_BEGIN) ||
+            !ReadFile(h, window, sizeof(window), &read, nullptr) || read == 0) return false;
+        const std::string_view text(window, read);
+        for (size_t start = text.find('\n'); start != std::string_view::npos; ) {
+            ++start;
+            const size_t end = text.find('\n', start);
+            if (end == std::string_view::npos) return false;
+            std::string line(text.substr(start, end - start));
+            if (!line.empty() && line.back() == '\r') line.pop_back();
+            Comment c;
+            if (line.compare(0, 5, "<chat") == 0 && JkcnslReader::ParseChatLine("-" + line, c)) {
+                lineStart = offset + static_cast<long long>(start);
+                date = static_cast<time_t>(c.date);
+                return true;
+            }
+            start = end;
+        }
+        return false;
+    };
+
+    // Invariant: lo is a line start with no comment after t before it.
+    long long lo = 0, hi = size.QuadPart;
+    while (hi - lo > static_cast<long long>(sizeof(window)))
+    {
+        const long long mid = lo + (hi - lo) / 2;
+        long long lineStart = 0;
+        time_t date = 0;
+        if (probe(mid, lineStart, date) && date <= t && lineStart > lo) lo = lineStart;
+        else hi = mid;
+    }
+    CloseHandle(h);
+    return lo;
+}
+
 void CommentLogReader::Seek(time_t t)
 {
     m_buf.clear();
@@ -157,7 +207,10 @@ void CommentLogReader::Seek(time_t t)
     RefreshFiles(true);
     int i = FileIndexForTime(t);
     if (i < 0) return;
-    LoadFile(i, false);
+    m_loadedFileIdx = i;
+    m_fileOffset = FindStartOffset(m_files[i].second, t);
+    m_partialLine.clear();
+    ReadMore();
     // Position at the first comment after t.
     m_pos = 0;
     for (;;) {

@@ -90,6 +90,13 @@ int main()
         Check(chunked.Read(3500, 4999).size() == 1499, "Chunked seek/read lost comments");
         chunked.Seek(999);
         Check(chunked.Read(999, 4999).size() == 4000, "Chunked read duplicated or lost comments");
+        // Seek bisects the file: it starts near t at a line start, not at the top.
+        const auto offset = CommentLogReader::FindStartOffset((folder / L"jk3/0000001000.txt").wstring(), 3500);
+        const auto due = large.find(Chat(3501, "chunked"));
+        Check(offset > static_cast<long long>(due) - 16 * 1024 && offset <= static_cast<long long>(due) &&
+              large[offset - 1] == '\n', "Seek did not bisect to a line start before the due comment");
+        Check(CommentLogReader::FindStartOffset((folder / L"jk3/0000001000.txt").wstring(), 10) == 0,
+              "Seeking before the first comment did not start at the top");
         std::cout << "CommentLogReader incremental playback tests passed\n";
         return 0;
     } catch (const std::exception& error) {

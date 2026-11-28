@@ -77,7 +77,7 @@ void CommentNG::Load(const std::wstring& iniPath)
 
         if (startsWith(L"Regex")) {
             try {
-                RegexRule rule{ valU8, std::regex(valU8) };
+                RegexRule rule{ valU8, std::wregex(val) };
                 m_regexes.push_back(std::move(rule));
             } catch (const std::regex_error&) {
                 // Skip invalid pattern.
@@ -106,7 +106,7 @@ void CommentNG::LoadReplaces(const std::wstring& iniPath)
     // NicoJK互換: "Pattern{n} = s{区切り}正規表現{区切り}置換{区切り}g"。
     // 区切り文字は s の次の1文字。先頭が大文字 'S' のものは無効なパターンを表す。
     // 旧名の "Replace{n}" も受け付ける。処理順は {n} の昇順。
-    static const std::regex reSed(R"(^([Ss])(.)([\s\S]+?)\2([\s\S]*?)\2g?$)");
+    static const std::wregex reSed(LR"(^([Ss])(.)([\s\S]+?)\2([\s\S]*?)\2g?$)");
     for (const wchar_t* p = buf.data(); *p; p += wcslen(p) + 1) {
         std::wstring entry(p);
         auto eq = entry.find(L'=');
@@ -122,13 +122,13 @@ void CommentNG::LoadReplaces(const std::wstring& iniPath)
         long index = wcstol(key.c_str() + prefixLen, &endp, 10);
         if (endp == key.c_str() + prefixLen || (endp && *endp)) continue;
 
-        std::string val = WideToUtf8(entry.substr(eq + 1));
-        std::smatch m;
+        const std::wstring val = entry.substr(eq + 1);
+        std::wsmatch m;
         if (!std::regex_match(val, m, reSed)) {
             if (!val.empty()) m_replaceErrors.push_back(key);
             continue;
         }
-        if (m[1].str() == "S") continue; // 無効状態のパターン
+        if (m[1].str() == L"S") continue; // 無効状態のパターン
         try {
             ReplaceRule r;
             r.key = static_cast<int>(index);
@@ -145,18 +145,21 @@ void CommentNG::LoadReplaces(const std::wstring& iniPath)
 
 bool CommentNG::ApplyReplace(std::string& tag) const
 {
+    if (m_replaces.empty()) return false;
+    std::wstring wide = Utf8ToWide(tag);
     bool replaced = false;
     for (const auto& r : m_replaces) {
         try {
-            std::string next = std::regex_replace(tag, r.re, r.fmt);
-            if (next != tag) {
-                tag.swap(next);
+            std::wstring next = std::regex_replace(wide, r.re, r.fmt);
+            if (next != wide) {
+                wide.swap(next);
                 replaced = true;
             }
         } catch (const std::regex_error&) {
             // 置換フォーマット異常のため無視する
         }
     }
+    if (replaced) tag = WideToUtf8(wide);
     return replaced;
 }
 
@@ -187,11 +190,12 @@ bool CommentNG::IsNGExceptUser(const Comment& c) const
     if (m_regexes.empty()) return false;
     // 「ａ」「ｱ」のような全角・半角の書き換えで NG ワードをよけられないよう、NFKC で
     // そろえた本文にも当てる。元の本文にも当てるので、全角で書いた既存パターンも効く。
-    std::string normalized = NormalizeForMatch(c.text);
+    const std::wstring text = Utf8ToWide(c.text);
+    const std::wstring normalized = NormalizeWide(text);
     for (const auto& r : m_regexes) {
         try {
-            if (std::regex_search(c.text, r.re)) return true;
-            if (normalized != c.text && std::regex_search(normalized, r.re)) return true;
+            if (std::regex_search(text, r.re)) return true;
+            if (normalized != text && std::regex_search(normalized, r.re)) return true;
         } catch (const std::regex_error&) {
             // Ignore at match time as well.
         }
@@ -204,7 +208,13 @@ std::string CommentNG::NormalizeForMatch(const std::string& text)
     // ASCII だけなら NFKC で変わらない。コメントの多くはここで終わる。
     if (std::all_of(text.begin(), text.end(), [](char ch) { return static_cast<unsigned char>(ch) < 0x80; }))
         return text;
-    std::wstring w = Utf8ToWide(text);
+    return WideToUtf8(NormalizeWide(Utf8ToWide(text)));
+}
+
+std::wstring CommentNG::NormalizeWide(const std::wstring& w)
+{
+    if (std::all_of(w.begin(), w.end(), [](wchar_t ch) { return ch < 0x80; }))
+        return w;
     int len = NormalizeString(NormalizationKC, w.c_str(), static_cast<int>(w.size()), nullptr, 0);
     // 返る長さは見積もりなので、足りなければ言われた長さで取り直す。
     for (int tries = 0; len > 0 && tries < 3; ++tries) {
@@ -212,12 +222,12 @@ std::string CommentNG::NormalizeForMatch(const std::string& text)
         int n = NormalizeString(NormalizationKC, w.c_str(), static_cast<int>(w.size()), &out[0], len);
         if (n > 0) {
             out.resize(n);
-            return WideToUtf8(out);
+            return out;
         }
         if (GetLastError() != ERROR_INSUFFICIENT_BUFFER) break;
         len = -n;
     }
-    return text; // 不正な文字などで正規化できなければ元の本文だけで判定する
+    return w; // 不正な文字などで正規化できなければ元の本文だけで判定する
 }
 
 bool CommentNG::HasUser(const std::string& userId) const
@@ -298,7 +308,7 @@ bool CommentNG::AddRegex(const std::string& pattern)
     }
     RegexRule rule;
     try {
-        rule = RegexRule{ pattern, std::regex(pattern) };
+        rule = RegexRule{ pattern, std::wregex(Utf8ToWide(pattern)) };
     } catch (const std::regex_error&) {
         return false;
     }

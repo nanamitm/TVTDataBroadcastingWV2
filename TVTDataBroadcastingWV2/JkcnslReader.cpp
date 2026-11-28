@@ -1,6 +1,7 @@
 ﻿#include "pch.h"
 #include "JkcnslReader.h"
 #include "CommentFetcher.h"
+#include "JkcnslProcess.h"
 
 static void JkDbg(const char* msg)
 {
@@ -200,6 +201,15 @@ void JkcnslReader::ProcessBuffer(const char* buf, DWORD size, std::string& lineB
                 m_callback(std::move(batch));
             }
             lineBuf.clear();
+            m_lineOverflow = false;
+        } else if (m_lineOverflow) {
+            // Drop the rest of an overlong line up to its newline.
+        } else if (lineBuf.size() >= kMaxLineBytes) {
+            // jkcnsl lines are short XML tags; a line without a newline for this
+            // long is broken output and must not grow the buffer without limit.
+            JkDbg("Dropping an overlong line");
+            lineBuf.clear();
+            m_lineOverflow = true;
         } else {
             lineBuf.push_back(buf[i]);
         }
@@ -228,6 +238,7 @@ void JkcnslReader::ReadLoop()
     ol.hEvent = nullptr; // no pending read yet
     char olBuf[8192];
     std::string lineBuf;
+    m_lineOverflow = false;
 
     for (;;) {
         DWORD ret = WaitForMultipleObjects(2, olEvents, FALSE, INFINITE);
@@ -295,33 +306,10 @@ bool JkcnslReader::Start(const std::wstring& jkcnslPath, const std::string& stre
     m_hStopEvent = CreateEventW(nullptr, TRUE, FALSE, nullptr);
     if (!m_hStopEvent) return false;
 
-    // Stdin pipe (synchronous)
-    SECURITY_ATTRIBUTES sa{ sizeof(sa), nullptr, TRUE };
-    HANDLE hStdinRead = nullptr;
-    if (!CreatePipe(&hStdinRead, &m_hStdinWrite, &sa, 0)) {
-        CloseHandle(m_hStopEvent); m_hStopEvent = nullptr;
-        return false;
-    }
-    SetHandleInformation(m_hStdinWrite, HANDLE_FLAG_INHERIT, 0);
-
-    // Named pipe for stdout with FILE_FLAG_OVERLAPPED (same technique as NicoJK)
-    WCHAR pipeName[64];
-    swprintf_s(pipeName, L"\\\\.\\pipe\\tvtdbwv2_%08x_%08x",
-               GetCurrentProcessId(), GetCurrentThreadId());
-
-    HANDLE hStdoutWrite = CreateNamedPipeW(pipeName,
-        PIPE_ACCESS_OUTBOUND, 0, 1, 8192, 8192, 0, &sa);
-    if (hStdoutWrite == INVALID_HANDLE_VALUE) {
-        CloseHandle(hStdinRead); CloseHandle(m_hStdinWrite); m_hStdinWrite = nullptr;
-        CloseHandle(m_hStopEvent); m_hStopEvent = nullptr;
-        return false;
-    }
-
-    m_hStdoutRead = CreateFileW(pipeName, GENERIC_READ, 0, nullptr, OPEN_EXISTING,
-                                FILE_ATTRIBUTE_NORMAL | FILE_FLAG_OVERLAPPED, nullptr);
-    if (m_hStdoutRead == INVALID_HANDLE_VALUE) {
-        CloseHandle(hStdoutWrite);
-        CloseHandle(hStdinRead); CloseHandle(m_hStdinWrite); m_hStdinWrite = nullptr;
+    // Stdin is a plain pipe; stdout an overlapped named pipe (same technique as NicoJK).
+    JkcnslProcess::Pipes pipes;
+    if (!JkcnslProcess::CreatePipes(L"tvtdbwv2", pipes)) {
+        JkDbg("Creating pipes failed");
         CloseHandle(m_hStopEvent); m_hStopEvent = nullptr;
         return false;
     }
@@ -329,32 +317,16 @@ bool JkcnslReader::Start(const std::wstring& jkcnslPath, const std::string& stre
     // Launch jkcnsl.exe with -p {pid} so it self-exits if TVTest crashes
     WCHAR args[64];
     swprintf_s(args, L" -p %u", GetCurrentProcessId());
-    std::wstring cmdline = L"\"" + jkcnslPath + L"\"" + args;
-
-    STARTUPINFOW si{};
-    si.cb        = sizeof(si);
-    si.dwFlags   = STARTF_USESTDHANDLES;
-    si.hStdInput = hStdinRead;
-    si.hStdOutput = hStdoutWrite;
-    si.hStdError  = CreateFileW(L"nul", GENERIC_WRITE, 0, &sa, OPEN_EXISTING, 0, nullptr);
-
     PROCESS_INFORMATION pi{};
-    BOOL created = CreateProcessW(nullptr, cmdline.data(), nullptr, nullptr,
-                                  TRUE, CREATE_NO_WINDOW, nullptr, nullptr, &si, &pi);
-
-    if (si.hStdError && si.hStdError != INVALID_HANDLE_VALUE) CloseHandle(si.hStdError);
-    CloseHandle(hStdinRead);
-    CloseHandle(hStdoutWrite); // jkcnsl now owns the write end via inheritance
-
-    if (!created) {
+    if (!JkcnslProcess::Launch(L"\"" + jkcnslPath + L"\"" + args, pipes, pi)) {
         JkDbg("CreateProcess failed");
-        CloseHandle(m_hStdoutRead); m_hStdoutRead = nullptr;
-        CloseHandle(m_hStdinWrite); m_hStdinWrite = nullptr;
         CloseHandle(m_hStopEvent); m_hStopEvent = nullptr;
         return false;
     }
 
     CloseHandle(pi.hThread);
+    m_hStdinWrite = JkcnslProcess::Pipes::Release(pipes.parentStdin);
+    m_hStdoutRead = JkcnslProcess::Pipes::Release(pipes.parentStdout);
     m_hProcess = pi.hProcess;
     m_channel  = streamCommand;
     m_pastChat.Reset();

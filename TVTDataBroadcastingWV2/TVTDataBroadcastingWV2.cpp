@@ -5608,6 +5608,25 @@ void CDataBroadcastingWV2::CreateMomentumWebViewController(HWND hwnd)
                         }
                     ).Get(), &token);
 
+                // The panel is the built-in page only. It shows comment text and
+                // accepts commands (post, login, NG) by web message, so it must
+                // never be replaced by another document or open other windows.
+                this->momentumWebView->add_NavigationStarting(
+                    Callback<ICoreWebView2NavigationStartingEventHandler>(
+                        [loaded = std::make_shared<bool>(false)](ICoreWebView2*, ICoreWebView2NavigationStartingEventArgs* args) -> HRESULT {
+                            if (*loaded) args->put_Cancel(TRUE);
+                            *loaded = true;
+                            return S_OK;
+                        }
+                    ).Get(), &token);
+                this->momentumWebView->add_NewWindowRequested(
+                    Callback<ICoreWebView2NewWindowRequestedEventHandler>(
+                        [](ICoreWebView2*, ICoreWebView2NewWindowRequestedEventArgs* args) -> HRESULT {
+                            args->put_Handled(TRUE);
+                            return S_OK;
+                        }
+                    ).Get(), &token);
+
                 this->momentumWebView->NavigateToString(kMomentumHtml);
                 return S_OK;
             }

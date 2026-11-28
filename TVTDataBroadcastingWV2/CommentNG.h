@@ -53,14 +53,16 @@ public:
     const std::vector<std::wstring>& GetReplaceErrors() const { return m_replaceErrors; }
 
 private:
+    // Patterns run on UTF-16 text, so "." and character classes such as [ぁ-ん]
+    // match whole characters rather than single UTF-8 bytes.
     struct RegexRule {
         std::string pattern; // original UTF-8 pattern (as stored in INI)
-        std::regex  re;
+        std::wregex re;
     };
     struct ReplaceRule {
-        int         key = 0; // {n} of Pattern{n}; rules run in ascending order
-        std::regex  re;
-        std::string fmt; // std::regex_replace format ($1 etc.)
+        int          key = 0; // {n} of Pattern{n}; rules run in ascending order
+        std::wregex  re;
+        std::wstring fmt; // std::regex_replace format ($1 etc.)
     };
 
     std::wstring              m_iniPath;
@@ -81,6 +83,7 @@ public:
     static std::string NormalizeForMatch(const std::string& text);
 
 private:
+    static std::wstring NormalizeWide(const std::wstring& text);
     static std::vector<std::string> SplitMailTokens(const std::string& mail);
     static std::string  WideToUtf8(const std::wstring& w);
     static std::wstring Utf8ToWide(const std::string& s);

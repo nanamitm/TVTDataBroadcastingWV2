@@ -41,4 +41,9 @@ private:
     void LoadFile(int idx, bool append);
     bool ReadMore();
     void RefreshFiles(bool force = false);
+public:
+    // A line start in the log file at path at or before the first comment
+    // after t, found by bisecting the (date-ordered) file instead of reading it
+    // from the top: a day's log can be tens of MB and Seek runs on the UI thread.
+    static long long FindStartOffset(const std::wstring& path, time_t t);
 };

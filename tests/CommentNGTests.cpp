@@ -47,6 +47,20 @@ int main()
         Expect(IsNGText(ng, "ｱﾎ"), "Half-width kana NG word was missed");
         Expect(!IsNGText(ng, "spa m ｓｐａ"), "Unrelated comment was hidden");
         Expect(!IsNGText(ng, "ふつうのコメント"), "Ordinary comment was hidden");
+        // Patterns see characters, not UTF-8 bytes: "." is one kana and the
+        // class [ぁ-ん] spans hiragana, and a replacement keeps the text valid.
+        path = WriteIni(L"[NG]\r\nRegex0=^[ぁ-ん]{3}$\r\nRegex1=^か.く$\r\n"
+                        L"[CustomReplace]\r\nPattern0=s/あ./X/g\r\nPattern1=s|う|Y|\r\n"
+                        L"Pattern2=s/壊れ/\r\nPattern3=S/う/Z/g\r\n");
+        ng.Load(path);
+        Expect(IsNGText(ng, "あいう"), "A hiragana class did not match three characters");
+        Expect(!IsNGText(ng, "あいうえ") && !IsNGText(ng, "アイウ"), "A hiragana class matched too much");
+        Expect(IsNGText(ng, "かきく"), "\".\" did not match one Japanese character");
+        std::string tag = "<chat>あいう</chat>";
+        Expect(ng.ApplyReplace(tag) && tag == "<chat>XY</chat>", "A replacement split a UTF-8 character");
+        // A Japanese sed rule parses; a broken one is reported; 'S' disables one.
+        Expect(ng.GetReplaceErrors().size() == 1 && ng.GetReplaceErrors()[0] == L"Pattern2",
+               "Replace rules were not parsed as s{d}pattern{d}format{d}[g]");
         std::filesystem::remove(path);
 
         std::cout << "CommentNG tests passed\n";

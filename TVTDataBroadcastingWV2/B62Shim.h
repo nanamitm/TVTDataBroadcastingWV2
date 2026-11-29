@@ -628,14 +628,99 @@ LR"JS(    define("capabilities", { hasCapability: function () { return false; } 
         };
     }
 
-    // Built-in receiver sounds: <audio src="romsound://7"> (or a <source> child)
+)JS",
+LR"JS(    // Built-in receiver sounds: <audio src="romsound://7"> (or a <source> child)
     // cannot load, so play() asks the plugin page to play the sound instead.
+    // Loading one must not even start: WebView2 does not pass the unregistered
+    // scheme to the plugin, and the request hangs the whole frame (the NHK
+    // apps add the element on the d button and then never leave the page).
+    // The URL is kept in data-b62-romsound instead of src.
+    const romSoundAttribute = "data-b62-romsound";
+    function isRomSoundUrl(value) {
+        return /^\s*romsound:/i.test(String(value == null ? "" : value));
+    }
+    function isMediaSourceElement(element) {
+        return element instanceof HTMLMediaElement || element instanceof HTMLSourceElement;
+    }
+    const originalSetAttribute = Element.prototype.setAttribute;
+    const originalRemoveAttribute = Element.prototype.removeAttribute;
+    function keepRomSound(element, value) {
+        originalSetAttribute.call(element, romSoundAttribute, String(value).trim());
+        originalRemoveAttribute.call(element, "src");
+    }
+    Element.prototype.setAttribute = function (name, value) {
+        if (String(name).toLowerCase() === "src" && isMediaSourceElement(this) && isRomSoundUrl(value)) {
+            keepRomSound(this, value);
+            return;
+        }
+        return originalSetAttribute.apply(this, arguments);
+    };
+    [HTMLMediaElement.prototype, HTMLSourceElement.prototype].forEach(function (proto) {
+        const descriptor = Object.getOwnPropertyDescriptor(proto, "src");
+        if (!descriptor || !descriptor.set) {
+            return;
+        }
+        Object.defineProperty(proto, "src", {
+            configurable: true,
+            enumerable: descriptor.enumerable,
+            get: function () {
+                const kept = this.getAttribute(romSoundAttribute);
+                return kept != null && !this.hasAttribute("src") ? kept : descriptor.get.call(this);
+            },
+            set: function (value) {
+                if (isRomSoundUrl(value)) {
+                    keepRomSound(this, value);
+                } else {
+                    descriptor.set.call(this, value);
+                }
+            },
+        });
+    });
+    const OriginalAudio = window.Audio;
+    if (typeof OriginalAudio === "function") {
+        window.Audio = function Audio(src) {
+            if (isRomSoundUrl(src)) {
+                const audio = new OriginalAudio();
+                keepRomSound(audio, src);
+                return audio;
+            }
+            return arguments.length > 0 ? new OriginalAudio(src) : new OriginalAudio();
+        };
+        window.Audio.prototype = OriginalAudio.prototype;
+    }
+    // Markup (the page itself, innerHTML, jQuery) sets src without the setters
+    // above. The observer runs before the element's load task, so the load
+    // finds no source.
+    function stripRomSounds(node) {
+        if (!node || node.nodeType !== 1) {
+            return;
+        }
+        const elements = node.matches("audio[src],video[src],source[src]") ? [node] : [];
+        node.querySelectorAll("audio[src],video[src],source[src]").forEach(function (element) {
+            elements.push(element);
+        });
+        elements.forEach(function (element) {
+            const src = element.getAttribute("src");
+            if (isRomSoundUrl(src)) {
+                keepRomSound(element, src);
+            }
+        });
+    }
+    new MutationObserver(function (mutations) {
+        mutations.forEach(function (mutation) {
+            if (mutation.type === "attributes") {
+                stripRomSounds(mutation.target);
+            } else {
+                mutation.addedNodes.forEach(stripRomSounds);
+            }
+        });
+    }).observe(document, { childList: true, subtree: true, attributes: true, attributeFilter: ["src"] });
     const originalPlay = HTMLMediaElement.prototype.play;
     HTMLMediaElement.prototype.play = function () {
-        let src = this.getAttribute("src");
+        let src = this.getAttribute("src") || this.getAttribute(romSoundAttribute);
         if (!src) {
-            const source = this.querySelector("source[src]");
-            src = source ? source.getAttribute("src") : "";
+            const source = this.querySelector("source[src],source[" + romSoundAttribute + "]");
+            src = source ? source.getAttribute("src") || source.getAttribute(romSoundAttribute) : "";
         }
         const match = /^romsound:\/\/(\d+)$/i.exec(String(src || "").trim());
         if (match) {

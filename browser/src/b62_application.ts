@@ -748,8 +748,15 @@ export class B62ApplicationFrame {
                 this.setKeySet(message.value >>> 0);
             }
         } else if (message.type === "hello") {
-            // 新しい文書はまだkeySetを設定していない
+            // 新しい文書はまだkeySetを設定しておらず、映像も置いていない。前の文書
+            // (トップ画面など) の映像の位置とくり抜きを残すと、映像が小さいまま残る
             this.setKeySet(0);
+            if (this.videoRect != null || this.videoOverlays.length > 0) {
+                this.videoRect = null;
+                this.videoOverlays = [];
+                this.updateVideoHole();
+                this.onVideoChanged();
+            }
             this.postFiles();
             this.postUtcNpt();
             this.postCaptionComponents();

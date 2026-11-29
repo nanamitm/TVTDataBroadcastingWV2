@@ -360,12 +360,24 @@ try {
     sessionStorage.removeItem(pendingDataButtonKey);
 } catch { }
 if (pendingDataButton) {
+    // 最初の文書が自分で別の文書へ移ったら押さない。NHK BSのstartup.bmlはHybridcastから
+    // 戻るとすぐtop2.bmlへ進むので、そこへdボタンを渡すと表示したデータ放送を閉じてしまう。
+    let firstDocumentLoaded = false;
+    let documentChanged = false;
     bmlBrowser.addEventListener("load", () => {
+        if (firstDocumentLoaded) {
+            documentChanged = true;
+        }
         if (!pendingDataButton) return;
         pendingDataButton = false;
+        firstDocumentLoaded = true;
         // 「データ取得中」の間に渡すと表示途中のデータ放送を閉じてしまうため、取得完了を待つ
         const deadline = performance.now() + 10000;
         const pressDataButton = () => {
+            if (documentChanged) {
+                console.log("pending d button skipped: the document moved on by itself");
+                return;
+            }
             if (remoteControl.isReceiving() && performance.now() < deadline) {
                 setTimeout(pressDataButton, 200);
                 return;

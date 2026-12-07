@@ -128,6 +128,32 @@ void CheckFonts(NativeCaptionRenderer& renderer)
     Check(backend.language_font_family_[0] == libraryDefault,
         "clearing font fields must restore the library default for language 0, including Japanese fallbacks");
 }
+// Proportional fonts have Latin glyphs wider than a halfwidth (MSZ) cell, e.g. Arial 'N' is
+// 0.72em; such glyphs must be shrunk to the cell instead of overlapping the next character.
+void CheckHalfwidthGlyphFitsCell()
+{
+    aribcaption::Context context;
+    auto fonts = aribcaption::FontProvider::Create(aribcaption::FontProviderType::kDirectWrite, context);
+    Check(fonts && fonts->Initialize(), "font provider must initialize");
+    auto text = aribcaption::TextRenderer::Create(aribcaption::TextRendererType::kDirectWrite, context, *fonts);
+    Check(text && text->Initialize() && text->SetFontFamily({"Arial"}), "text renderer must initialize");
+    constexpr int cellWidth = 18, cellHeight = 36;
+    for (const uint32_t glyph : {U'N', U'W', U'M'}) {
+        aribcaption::Bitmap bitmap(cellWidth * 4, cellHeight, aribcaption::PixelFormat::kRGBA8888);
+        auto ctx = text->BeginDraw(bitmap);
+        const auto status = text->DrawChar(ctx, 0, 0, glyph, aribcaption::kCharStyleDefault,
+            aribcaption::ColorRGBA(255, 255, 255, 255), aribcaption::ColorRGBA(0, 0, 0, 255),
+            0.0f, cellWidth, cellHeight, 0.5f, std::nullopt, aribcaption::TextRenderFallbackPolicy::kAutoFallback);
+        text->EndDraw(ctx);
+        Check(status == aribcaption::TextRenderStatus::kOK, "halfwidth glyph must render");
+        int right = -1;
+        for (int y = 0; y < bitmap.height(); ++y)
+            for (int x = 0; x < bitmap.width(); ++x)
+                if (bitmap.GetPixelAt(x, y)->a > 0 && x > right) right = x;
+        Check(right >= 0, "halfwidth glyph must have ink");
+        Check(right < cellWidth + 1, "halfwidth glyph must not overflow its MSZ cell");
+    }
+}
 int main()
 {
     const HRESULT com = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
@@ -139,7 +165,8 @@ int main()
         CheckHiddenStorage(renderer);
         settings.showSuperimpose = true; renderer.SetSettings(settings); renderer.SetEnabled(true);
         CheckResetAndArrivalOrder(renderer); CheckWrap(renderer); CheckFonts(renderer);
-        std::cout << "Native B24 storage, reset, PCR/PTS wrap, seek and font tests passed\n";
+        CheckHalfwidthGlyphFitsCell();
+        std::cout << "Native B24 storage, reset, PCR/PTS wrap, seek, font and halfwidth glyph tests passed\n";
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n'; if (SUCCEEDED(com)) CoUninitialize(); return 1;
     }

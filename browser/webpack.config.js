@@ -24,6 +24,10 @@ module.exports = {
                 use: path.resolve(__dirname, 'loaders/bml-content-recovery.cjs'),
             },
             {
+                test: /[\\/]web-bml[\\/]dist[\\/]server[\\/]decode_ts\.js$/,
+                use: path.resolve(__dirname, 'loaders/caption-component-filter.cjs'),
+            },
+            {
                 test: /\.ts$/,
                 use: 'ts-loader',
             },

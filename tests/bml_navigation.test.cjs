@@ -20,7 +20,7 @@ function fixture(result) {
     const q = new EventQueue({}, log);
     let hidden = false, loads = 0, unloaded = 0, events = 0;
     Object.assign(c, {
-        logger: log, eventQueue: q, loaded: true, keyProcessStatus: { keyCode: 1 },
+        logger: log, eventQueue: q, loaded: true, navigationId: 0, keyProcessStatus: { keyCode: 1 },
         indicator: { setUrl(url, loading) { c.loading = loading; } },
         resources: { activeDocument: '/61/0100/optout.bml', profile: 1, isInternetContent: false,
             parseURL() { return {}; }, setBaseURIDirectory() {}, invalidateRemoteCache() {},

@@ -35,13 +35,15 @@ module.exports = function patchContent(input) {
     }
     async launchDocumentUnchecked(documentName, options) {`);
     replaceOnce(`        if (res == null) {
-            if (normalizedDocument.startsWith("http")) {
-                this.fail("ネットワークエラー", "文書の取得に失敗しました", "E400");
-            }
             this.logger.error(\`\${this.logger.prefix}NOT FOUND\`);
-            await this.quitDocument();
+            if (normalizedDocument.startsWith("http")) {
+                await this.fail("ネットワークエラー", "文書の取得に失敗しました", "E400");
+            }
+            else {
+                await this.quitDocument();
+            }
             return NaN;
-        }`, `        if (res == null) {
+        }`,`        if (res == null) {
             await this.handleDocumentFailure("文書の取得に失敗しました。通信状態とConsoleのHTTPステータスを確認してください", "E400");
             return NaN;
         }`);

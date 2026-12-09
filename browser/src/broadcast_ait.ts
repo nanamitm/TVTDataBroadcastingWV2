@@ -1,6 +1,7 @@
-// Compatibility fixes for web-bml 7832397's AIT wire decoder.
-// application_identifier is organization_id (32 bits), application_id (16 bits).
-// See ARIB STD-B23 Part 2 Table 10-6 / ETSI ES 201812 application_identifier.
+// Extra validation in front of web-bml's AIT wire decoder: section length,
+// CRC_32 and section_number. web-bml reads application_identifier as
+// organization_id (32 bits), application_id (16 bits) since fc1aeb1, so the
+// IDs are passed through unchanged (ARIB STD-B23 Part 2 Table 10-6).
 import { parseAITSection as upstreamParse, SectionAssembler } from "../../web-bml/dist/server/ait.js";
 export { SectionAssembler };
 
@@ -15,10 +16,7 @@ export function parseAITSection(bytes: Uint8Array) {
     try {
         const section = upstreamParse(bytes);
         if (!section || section.sectionNumber > section.lastSectionNumber) return undefined;
-        return { ...section, applications: section.applications.map(app => ({ ...app,
-            organizationId: (app.organizationId * 0x10000 + Math.floor(app.applicationId / 0x10000)) >>> 0,
-            applicationId: app.applicationId & 0xffff,
-        })) };
+        return section;
     } catch {
         return undefined;
     }

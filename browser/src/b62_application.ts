@@ -309,6 +309,8 @@ export class B62ApplicationFrame {
     // 次の番組の情報を待っているgetCurrentEventInformation
     private eventInformationRequests: { source: Window, id: number }[] = [];
     private eventInformationTimeout: number | null = null;
+    // requestFollowingEventの答えを待っている。答えが届くかタイムアウトするまで重ねて問い合わせない
+    private followingEventRequested = false;
 
     // onVideoChangedは映像を出す位置が変わったときに呼ばれる。
     // playRomSoundは受信機内蔵音 (romsound://) を鳴らす。
@@ -617,6 +619,7 @@ export class B62ApplicationFrame {
 
     // getCurrentEventInformationに答える。followingは次の番組 (分からなければnull)
     setFollowingEvent(following: B62FollowingEvent | null) {
+        this.followingEventRequested = false;
         const requests = this.takeEventInformationRequests();
         if (requests.length === 0) {
             return;
@@ -747,7 +750,11 @@ export class B62ApplicationFrame {
             this.eventInformationRequests.push({ source: ev.source as Window, id: message.id });
             if (this.eventInformationTimeout == null) {
                 this.eventInformationTimeout = window.setTimeout(() => this.setFollowingEvent(null), 1000);
-                this.requestFollowingEvent();
+                // 前の文書のための問い合わせがまだ答えを待っていれば、その答えで新しい要求にも答える
+                if (!this.followingEventRequested) {
+                    this.followingEventRequested = true;
+                    this.requestFollowingEvent();
+                }
             }
         } else if (message.type === "romsound") {
             if (Number.isInteger(message.id)) {

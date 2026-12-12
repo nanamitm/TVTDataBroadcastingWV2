@@ -96,6 +96,24 @@ askEvent();
 app.update(null);
 assert.equal(app.eventInformationTimeout, null, 'closing cancels the pending timer');
 assert.equal(app.eventInformationRequests.length, 0, 'closing releases the old window');
+// A new document asking while the previous document's lookup is still in flight
+// reuses that lookup instead of asking the host again.
+let lookups = 0;
+const asker = new context.exports.B62ApplicationFrame(container, () => {}, () => {}, () => { lookups++; }, () => ({}), () => {});
+asker.update(origin + '/ask.html', 1);
+const ask = id => asker.onFrameMessage({ origin, source: asker.frame.contentWindow,
+    data: { source: 'b62Application', type: 'getEventInformation', id } });
+ask(1);
+asker.onFrameMessage({ origin, source: asker.frame.contentWindow, data: { source: 'b62Application', type: 'hello' } });
+ask(1);
+assert.equal(lookups, 1, 'an in-flight lookup is not repeated');
+sent.length = 0;
+asker.setFollowingEvent(null);
+assert.equal(sent.filter(m => m.id === 1).length, 1, 'the late answer serves the new document once');
+ask(2);
+assert.equal(lookups, 2, 'a new lookup starts after the answer');
+asker.setFollowingEvent(null);
+asker.update(null);
 
 // Waiting messages are bounded even if no NPT reference or due time ever arrives.
 const limit = context.exports.maxQueuedMessages;
@@ -113,4 +131,4 @@ for (let i = 0; i < limit * 3; ++i) {
     app.pushEventMessage({ ...message, timeMode: 1, timeSeconds: 2208988800 + 1000 + 3600, messageId: i, privateData: `utc-${i}` });
 }
 assert.equal(app.eventQueue.length, limit, 'future event messages are capped');
-console.log('B62 application lifecycle tests passed: 26 checks');
+console.log('B62 application lifecycle tests passed: 29 checks');

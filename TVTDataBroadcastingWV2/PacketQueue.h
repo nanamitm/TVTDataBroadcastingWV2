@@ -37,6 +37,21 @@ public:
     // a seek or discontinuity, not elapsed time (PCRs repeat at least every 100 ms).
     static constexpr int32_t maxPCRStep = 45000 * 10;
 
+    // CRC_32 (MPEG-2). Over a whole section including its CRC_32 field it is 0.
+    static uint32_t crc32Mpeg2(const BYTE* data, size_t size)
+    {
+        uint32_t crc = 0xFFFFFFFF;
+        for (size_t i = 0; i < size; i++)
+        {
+            crc ^= static_cast<uint32_t>(data[i]) << 24;
+            for (int bit = 0; bit < 8; bit++)
+            {
+                crc = (crc & 0x80000000) ? (crc << 1) ^ 0x04C11DB7 : (crc << 1);
+            }
+        }
+        return crc;
+    }
+
     BasicPacketQueue()
     {
         currentBlock.reserve(packetBlockSize);
@@ -114,9 +129,13 @@ public:
                     {
                         BYTE tableId = packet[off];
                         const int sectionLength = ((packet[off + 1] & 0x0f) << 8) | packet[off + 2];
+                        const bool totFits = off + 3 + sectionLength <= static_cast<int>(packetSize);
                         // TDT has only the time. TOT also needs a descriptor loop length and CRC.
+                        // A TOT that fits in this packet must pass its CRC_32. One that continues
+                        // into the next packet is used as before: only its first bytes are read here.
                         if ((tableId == 0x70 && sectionLength == 5) ||
-                            (tableId == 0x73 && sectionLength >= 11 && sectionLength <= 1021))
+                            (tableId == 0x73 && sectionLength >= 11 && sectionLength <= 1021 &&
+                             (!totFits || crc32Mpeg2(packet + off, static_cast<size_t>(3 + sectionLength)) == 0)))
                         {
                             const BYTE* t = packet + off + 3; // skip table_id + section_length(2)
                             int mjd = (t[0] << 8) | t[1];

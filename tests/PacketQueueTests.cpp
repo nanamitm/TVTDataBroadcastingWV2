@@ -50,8 +50,21 @@ void CheckInvalidTime()
     queue.enqueuePacket(t.data());
     Check(queue.getBroadcastTime() == base, "a short TOT must not change the clock");
     t[7] = 11; t[13] = 0xf0; t[14] = 0;
+    // CRC_32 over table_id .. descriptor loop (3 + 11 - 4 bytes)
+    const uint32_t crc = PacketQueue::crc32Mpeg2(t.data() + 5, 10);
+    t[15] = static_cast<BYTE>(crc >> 24); t[16] = static_cast<BYTE>(crc >> 16);
+    t[17] = static_cast<BYTE>(crc >> 8); t[18] = static_cast<BYTE>(crc);
+    t[18] ^= 1;
+    queue.enqueuePacket(t.data());
+    Check(queue.getBroadcastTime() == base, "a TOT with a bad CRC_32 must not change the clock");
+    t[18] ^= 1;
     queue.enqueuePacket(t.data());
     Check(queue.getBroadcastTime() == base + 12, "TOT with an empty descriptor loop updates time");
+    // A TOT longer than one packet cannot be checked here and is read as before.
+    t[6] = 0x73; t[7] = 0xfa; t[13] = 0xf0; t[14] = 0xef;
+    t[12] = 0x13;
+    queue.enqueuePacket(t.data());
+    Check(queue.getBroadcastTime() == base + 13, "a TOT spanning packets still updates time");
 }
 void CheckClockReset()
 {

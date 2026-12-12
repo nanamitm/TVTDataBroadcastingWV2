@@ -113,14 +113,19 @@ public:
                     if (off + 8 <= static_cast<int>(packetSize))
                     {
                         BYTE tableId = packet[off];
-                        if (tableId == 0x70 || tableId == 0x73) // TDT / TOT
+                        const int sectionLength = ((packet[off + 1] & 0x0f) << 8) | packet[off + 2];
+                        // TDT has only the time. TOT also needs a descriptor loop length and CRC.
+                        if ((tableId == 0x70 && sectionLength == 5) ||
+                            (tableId == 0x73 && sectionLength >= 11 && sectionLength <= 1021))
                         {
                             const BYTE* t = packet + off + 3; // skip table_id + section_length(2)
                             int mjd = (t[0] << 8) | t[1];
                             int hh = (t[2] >> 4) * 10 + (t[2] & 0xf);
                             int mm = (t[3] >> 4) * 10 + (t[3] & 0xf);
                             int ss = (t[4] >> 4) * 10 + (t[4] & 0xf);
-                            if (mjd > 40587 && hh < 24 && mm < 60 && ss < 60)
+                            // Range checks alone accept invalid BCD such as 0x0a as 10.
+                            if (mjd > 40587 && hh < 24 && mm < 60 && ss < 60 &&
+                                (t[2] & 0xf) <= 9 && (t[3] & 0xf) <= 9 && (t[4] & 0xf) <= 9)
                             {
                                 // MJD 40587 = 1970-01-01. ARIB time is JST(UTC+9).
                                 long long unixT = static_cast<long long>(mjd - 40587) * 86400

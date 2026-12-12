@@ -115,6 +115,13 @@ check(() => {
     track.reset();
     track.update(30000);
     assert.equal(track.state(), null, 'reset discards documents waiting for PCR');
+    // 時刻が分からないまま届き続けても上限を超えない
+    track.reset();
+    const limit = caption.maxQueuedDocuments;
+    for (let i = 0; i < limit * 3; i++) track.push(message(doc([span(String(i))]), null, { tmd: 0b1111 }), null);
+    assert.equal(track.waitingForClock.length, limit, 'documents waiting for PCR are capped');
+    for (let i = 0; i < limit * 3; i++) track.push(message(doc([span(String(i), 50, 51)]), 40000 * 90), 40000);
+    assert.equal(track.pending.length, limit, 'future documents are capped');
 }, 'documents arriving before first PCR');
 check(() => {
     const track = new caption.TtmlCaptionTrack();

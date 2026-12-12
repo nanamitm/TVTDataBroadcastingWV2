@@ -39,6 +39,16 @@ const maxJumpMillis = 10 * 1000;
 // (古いdantto4kで変換した録画など) に変わったとみなしてB24の字幕に戻す。
 // dantto4kは同じ字幕のTTMLとB24を同時に送るので、普段は数ミリ秒しか離れない
 const fallbackMillis = 3 * 1000;
+// 表示を待つ文書の数の上限。時刻が分からないままや、先の時刻の文書が届き続けても
+// メモリを使い切らないよう、古いものから捨てる (古いものは表示されずに入れ替わる)
+export const maxQueuedDocuments = 64;
+
+function pushBounded<T>(queue: T[], item: T) {
+    if (queue.length >= maxQueuedDocuments) {
+        queue.splice(0, queue.length - maxQueuedDocuments + 1);
+    }
+    queue.push(item);
+}
 
 function wrapMillis(diff: number): number {
     diff %= clockPeriodMillis;
@@ -93,7 +103,7 @@ export class TtmlCaptionTrack {
     push(caption: TtmlCaptionMessage, now: number | null) {
         if (now == null) {
             // 最初のPCRを待ってからPTSと表示遅延を適用する。
-            this.waitingForClock.push(caption);
+            pushBounded(this.waitingForClock, caption);
             return;
         }
         this.scheduleWaiting(now);
@@ -113,7 +123,7 @@ export class TtmlCaptionTrack {
         if (caption.tmd === tmdNoTimeControl || caption.pts == null) {
             // 時刻制御なし (文字スーパーなど)。届いた時点 (に遅延を足した時刻) で表示する
             const start = now + caption.delay;
-            this.pending.push({ id, document, plane, base: start, start, immediate: true });
+            pushBounded(this.pending, { id, document, plane, base: start, start, immediate: true });
             return;
         }
         const first = (ttmlFirstBegin(document) ?? 0) * 1000;
@@ -124,7 +134,7 @@ export class TtmlCaptionTrack {
             // dantto4kのB24変換と同じ扱い
             base = now - first;
         }
-        this.pending.push({ id, document, plane, base, start: base + first, immediate: false });
+        pushBounded(this.pending, { id, document, plane, base, start: base + first, immediate: false });
     }
 
     reset() {

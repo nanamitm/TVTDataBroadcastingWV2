@@ -67,8 +67,8 @@ type Entry = {
     plane: TtmlPair,
     // 文書の時刻0に当たる時刻 (PCR、ミリ秒)
     base: number,
-    // 表示を始める時刻 (PCR、ミリ秒)。nullなら次に時刻が分かった時点
-    start: number | null,
+    // 表示を始める時刻 (PCR、ミリ秒)
+    start: number,
     // 時刻制御なし: 届いた文書全体をそのまま表示する
     immediate: boolean,
 };
@@ -83,6 +83,7 @@ export type TtmlCaptionState = {
 // 字幕か文字スーパーの1つ分。新しい文書は、最初の字幕を表示する時刻に前の文書と
 // 入れ替わる。文書の中ではbegin/endの時刻ごとに表示が変わる
 export class TtmlCaptionTrack {
+    private waitingForClock: TtmlCaptionMessage[] = [];
     private pending: Entry[] = [];
     private current: Entry | null = null;
     private nextId = 0;
@@ -90,13 +91,29 @@ export class TtmlCaptionTrack {
     private lastNow: number | null = null;
 
     push(caption: TtmlCaptionMessage, now: number | null) {
+        if (now == null) {
+            // 最初のPCRを待ってからPTSと表示遅延を適用する。
+            this.waitingForClock.push(caption);
+            return;
+        }
+        this.scheduleWaiting(now);
+        this.schedule(caption, now);
+    }
+
+    private scheduleWaiting(now: number) {
+        if (this.waitingForClock.length === 0) return;
+        for (const caption of this.waitingForClock) this.schedule(caption, now);
+        this.waitingForClock = [];
+    }
+
+    private schedule(caption: TtmlCaptionMessage, now: number) {
         const document = caption.document;
         const plane = ttmlPlaneSize(caption.resolution);
         const id = this.nextId++;
-        if (caption.tmd === tmdNoTimeControl || caption.pts == null || now == null) {
+        if (caption.tmd === tmdNoTimeControl || caption.pts == null) {
             // 時刻制御なし (文字スーパーなど)。届いた時点 (に遅延を足した時刻) で表示する
-            const start = now == null ? null : now + caption.delay;
-            this.pending.push({ id, document, plane, base: start ?? 0, start, immediate: true });
+            const start = now + caption.delay;
+            this.pending.push({ id, document, plane, base: start, start, immediate: true });
             return;
         }
         const first = (ttmlFirstBegin(document) ?? 0) * 1000;
@@ -111,6 +128,7 @@ export class TtmlCaptionTrack {
     }
 
     reset() {
+        this.waitingForClock = [];
         this.pending = [];
         this.current = null;
         this.lastNow = null;
@@ -122,13 +140,10 @@ export class TtmlCaptionTrack {
             this.reset();
         }
         this.lastNow = now;
+        this.scheduleWaiting(now);
         for (let i = this.pending.length - 1; i >= 0; i--) {
             const entry = this.pending[i];
-            if (entry.start == null || wrapMillis(entry.start - now) <= 0) {
-                if (entry.start == null) {
-                    entry.start = now;
-                    entry.base = now;
-                }
+            if (wrapMillis(entry.start - now) <= 0) {
                 // それより前に届いた文書は、表示されないまま入れ替わる
                 this.current = entry;
                 this.pending.splice(0, i + 1);

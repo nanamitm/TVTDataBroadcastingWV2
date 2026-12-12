@@ -19,6 +19,13 @@ const xml = (code = 'PRESENT', location = 'index.html') => `<ServiceDiscovery xm
 async function main() {
   assert.equal(parseXMLAIT('<broken>', 'https://example.test/ait'), null);
   const parsed = parseXMLAIT(xml(), 'https://example.test/ait');
+  assert.equal(parsed.applications[0].typeName, 'ISDB-HTML');
+  const arib = xml().replace('<ISDB-HTML/>', '<ARIB-HTML5/>');
+  assert.equal(parseXMLAIT(arib, '').applications[0].applicationType, 0x11);
+  assert.equal(parseXMLAIT(xml().replace('<ISDB-HTML/>', '<name>ARIB-HTML5</name>'), '').applications[0].applicationType, 0x11);
+  for (const invalid of [xml().replace('42', '42x'), xml().replace('>7<', '>7.1<')]) {
+    assert.equal(parseXMLAIT(invalid, '').applications.length, 0);
+  }
   assert.equal(parsed.applications[0].url, 'https://example.test/app/index.html');
   assert.equal(parsed.applications[0].boundaries[0].permissionBitmaps[0], 255);
   assert.equal(parseXMLAIT(xml('PRESENT', 'javascript:alert(1)'), '').applications[0].url, null);
@@ -27,6 +34,10 @@ async function main() {
     fetchXMLAIT: uri => new Promise(resolve => pending.push({ uri, resolve })),
     launch: app => { launched.push(app); return true; } });
   const uri = 'https://example.test/ait';
+  host.startAITControlledApp('2a', '7', uri, 'doc1');
+  pending.shift().resolve(arib);
+  await new Promise(setImmediate);
+  assert.equal(launched.length, 0, 'ISDB-only host must not launch ARIB-HTML5');
   assert.equal(host.getReceivedAIT(uri, 'doc1'), -2);
   assert.equal(host.startReceivingAIT(uri, 'doc1'), 1);
   host.startReceivingAIT(uri, 'doc1');

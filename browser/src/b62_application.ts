@@ -395,7 +395,7 @@ export class B62ApplicationFrame {
         if (this.frame == null) {
             return;
         }
-        if (caption.pts == null || this.currentTimeMillis == null) {
+        if (caption.pts == null) {
             this.deliverCaption(caption);
             return;
         }
@@ -409,6 +409,10 @@ export class B62ApplicationFrame {
     // 映像の時刻 (PCR、ミリ秒)
     updateTime(pcrMillis: number) {
         this.currentTimeMillis = pcrMillis;
+        // TOTが先に届いた場合は最初のPCRを補間の起点にする。
+        if (this.broadcastTime != null && this.broadcastTime.pcrMillis == null) {
+            this.broadcastTime.pcrMillis = pcrMillis;
+        }
         this.flushCaptions();
         this.flushEventMessages();
     }

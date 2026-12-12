@@ -45,6 +45,21 @@ app.onFrameMessage({ origin, source: app.frame.contentWindow, data: { source: 'b
 assert.equal(app.nptPending.length, 0, 'application destroy clears pending event');
 assert.equal(app.frame, null, 'application frame destroyed');
 
+const startup = new context.exports.B62ApplicationFrame(container, () => {}, () => {}, () => {}, () => ({}), () => {});
+startup.update(origin + '/startup.html', 1);
+sent.length = 0;
+startup.setBroadcastTime(1000000);
+startup.pushEventMessage({ ...message, timeMode: 1, timeSeconds: 2208989801 });
+startup.pushCaption({ pts: 45000, delay: 250, dataType: 0, tmd: 15, resolution: 1, data: 'caption' });
+assert.equal(sent.some(m => m.type === 'caption'), false, 'a timed caption waits for PCR');
+startup.updateTime(2 ** 33 / 90 - 250);
+startup.updateTime(749);
+assert.equal(sent.some(m => m.type === 'caption' || m.type === 'eventMessage'), false);
+startup.updateTime(750);
+assert.equal(sent.filter(m => m.type === 'eventMessage').length, 1, 'TOT before PCR advances across wrap');
+assert.equal(sent.filter(m => m.type === 'caption').length, 1, 'PTS and delay survive startup');
+console.log('B62 startup clock tests passed');
+
 // Overlay rectangles come from the application; disjointRects() is cubic in their count.
 const many = Array.from({ length: 5000 }, (_, i) => ({ left: i, top: i, width: 2, height: 2 }));
 const overlays = context.exports.sanitizeVideoOverlays([...many, { left: NaN, top: 0, width: 1, height: 1 }]);

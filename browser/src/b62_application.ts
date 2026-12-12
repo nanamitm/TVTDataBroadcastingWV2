@@ -601,14 +601,19 @@ export class B62ApplicationFrame {
         this.frame?.contentWindow?.postMessage({ source: "b62Host", type: "caption", componentTag: caption.componentTag, payload }, appOrigin);
     }
 
-    // getCurrentEventInformationに答える。followingは次の番組 (分からなければnull)
-    setFollowingEvent(following: B62FollowingEvent | null) {
+    private takeEventInformationRequests() {
         if (this.eventInformationTimeout != null) {
             window.clearTimeout(this.eventInformationTimeout);
             this.eventInformationTimeout = null;
         }
         const requests = this.eventInformationRequests;
         this.eventInformationRequests = [];
+        return requests;
+    }
+
+    // getCurrentEventInformationに答える。followingは次の番組 (分からなければnull)
+    setFollowingEvent(following: B62FollowingEvent | null) {
+        const requests = this.takeEventInformationRequests();
         if (requests.length === 0) {
             return;
         }
@@ -701,6 +706,7 @@ export class B62ApplicationFrame {
     }
 
     private close() {
+        this.takeEventInformationRequests();
         this.captionQueue = [];
         this.eventQueue = [];
         // Keep service-level references, but never replay the old application's
@@ -748,6 +754,8 @@ export class B62ApplicationFrame {
                 this.setKeySet(message.value >>> 0);
             }
         } else if (message.type === "hello") {
+            // 同じiframe内の遷移でも、新しい文書では要求IDが1から始まる。
+            this.takeEventInformationRequests();
             // 新しい文書はまだkeySetを設定しておらず、映像も置いていない。前の文書
             // (トップ画面など) の映像の位置とくり抜きを残すと、映像が小さいまま残る
             this.setKeySet(0);

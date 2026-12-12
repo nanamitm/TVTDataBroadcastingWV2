@@ -8,7 +8,7 @@ const compiled = ts.transpileModule(source, { compilerOptions: { target: ts.Scri
 const sent = [];
 const context = {
     exports: {}, console, Date,
-    window: { addEventListener() {} },
+    window: { addEventListener() {}, setTimeout, clearTimeout },
     document: { createElement() { return {
         style: {}, setAttribute() {}, remove() {},
         contentWindow: { postMessage(message) { sent.push(message); } },
@@ -66,9 +66,21 @@ assert.equal(json(app.appSize), json({ width: 3840, height: 2160 }), 'oversized 
 app.onFrameMessage({ origin, source: app.frame.contentWindow, data: { source: 'b62Application', type: 'videoRect',
     rect: { left: 100, top: 50, width: 640, height: 360 }, above: [] } });
 assert.notEqual(app.videoRect, null, 'video rectangle is placed');
+const askEvent = () => app.onFrameMessage({ origin, source: app.frame.contentWindow,
+    data: { source: 'b62Application', type: 'getEventInformation', id: 1 } });
+askEvent();
 app.onFrameMessage({ origin, source: app.frame.contentWindow, data: { source: 'b62Application', type: 'hello' } });
 assert.equal(app.videoRect, null, 'a new document starts without the previous video rectangle');
 assert.equal(app.videoOverlays.length, 0, 'a new document starts without the previous overlays');
+app.setFollowingEvent(null);
+assert.equal(sent.filter(m => m.id === 1).length, 0, 'old response must not reach a new document in the same frame');
+askEvent();
+app.setFollowingEvent(null);
+assert.equal(sent.filter(m => m.id === 1).length, 1, 'new document can reuse the same request id');
+askEvent();
+app.update(null);
+assert.equal(app.eventInformationTimeout, null, 'closing cancels the pending timer');
+assert.equal(app.eventInformationRequests.length, 0, 'closing releases the old window');
 
 // Waiting messages are bounded even if no NPT reference or due time ever arrives.
 const limit = context.exports.maxQueuedMessages;
@@ -86,4 +98,4 @@ for (let i = 0; i < limit * 3; ++i) {
     app.pushEventMessage({ ...message, timeMode: 1, timeSeconds: 2208988800 + 1000 + 3600, messageId: i, privateData: `utc-${i}` });
 }
 assert.equal(app.eventQueue.length, limit, 'future event messages are capped');
-console.log('B62 application lifecycle tests passed: 22 checks');
+console.log('B62 application lifecycle tests passed: 26 checks');

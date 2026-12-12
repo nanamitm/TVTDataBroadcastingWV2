@@ -29,6 +29,43 @@ Packet TDT(BYTE second = 0)
     p[8] = 60000 >> 8; p[9] = 60000 & 255; p[10] = 0x12; p[11] = 0; p[12] = second;
     return p;
 }
+void CheckInvalidTime()
+{
+    PacketQueue queue;
+    auto t = TDT();
+    queue.enqueuePacket(t.data());
+    const auto base = queue.getBroadcastTime();
+    for (int i : {10, 11, 12})
+    {
+        t = TDT();
+        t[i] = 0x0a;
+        queue.enqueuePacket(t.data());
+        Check(queue.getBroadcastTime() == base, "non-BCD digits must not change the clock");
+    }
+    t = TDT(0x12);
+    t[7] = 4;
+    queue.enqueuePacket(t.data());
+    Check(queue.getBroadcastTime() == base, "a short TDT must not read stuffing as time");
+    t[5] = 0x73; t[7] = 5;
+    queue.enqueuePacket(t.data());
+    Check(queue.getBroadcastTime() == base, "a short TOT must not change the clock");
+    t[7] = 11; t[13] = 0xf0; t[14] = 0;
+    // CRC_32 over table_id .. descriptor loop (3 + 11 - 4 bytes)
+    const uint32_t crc = PacketQueue::crc32Mpeg2(t.data() + 5, 10);
+    t[15] = static_cast<BYTE>(crc >> 24); t[16] = static_cast<BYTE>(crc >> 16);
+    t[17] = static_cast<BYTE>(crc >> 8); t[18] = static_cast<BYTE>(crc);
+    t[18] ^= 1;
+    queue.enqueuePacket(t.data());
+    Check(queue.getBroadcastTime() == base, "a TOT with a bad CRC_32 must not change the clock");
+    t[18] ^= 1;
+    queue.enqueuePacket(t.data());
+    Check(queue.getBroadcastTime() == base + 12, "TOT with an empty descriptor loop updates time");
+    // A TOT longer than one packet cannot be checked here and is read as before.
+    t[6] = 0x73; t[7] = 0xfa; t[13] = 0xf0; t[14] = 0xef;
+    t[12] = 0x13;
+    queue.enqueuePacket(t.data());
+    Check(queue.getBroadcastTime() == base + 13, "a TOT spanning packets still updates time");
+}
 void CheckClockReset()
 {
     PacketQueue queue;
@@ -182,7 +219,7 @@ void CheckConcurrentClear()
 int main()
 {
     try {
-        CheckClockReset(); CheckPCRFiltering(); CheckConcurrentClear(); CheckQueueBound();
+        CheckInvalidTime(); CheckClockReset(); CheckPCRFiltering(); CheckConcurrentClear(); CheckQueueBound();
         std::cout << "Packet queue clock reset, PCR bounds and concurrent clear tests passed\n";
         return 0;
     } catch (const std::exception& e) { std::cerr << e.what() << '\n'; return 1; }

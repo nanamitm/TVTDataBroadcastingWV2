@@ -8,7 +8,7 @@ const compiled = ts.transpileModule(source, { compilerOptions: { target: ts.Scri
 const sent = [];
 const context = {
     exports: {}, console, Date,
-    window: { addEventListener() {} },
+    window: { addEventListener() {}, setTimeout, clearTimeout },
     document: { createElement() { return {
         style: {}, setAttribute() {}, remove() {},
         contentWindow: { postMessage(message) { sent.push(message); } },
@@ -45,6 +45,21 @@ app.onFrameMessage({ origin, source: app.frame.contentWindow, data: { source: 'b
 assert.equal(app.nptPending.length, 0, 'application destroy clears pending event');
 assert.equal(app.frame, null, 'application frame destroyed');
 
+const startup = new context.exports.B62ApplicationFrame(container, () => {}, () => {}, () => {}, () => ({}), () => {});
+startup.update(origin + '/startup.html', 1);
+sent.length = 0;
+startup.setBroadcastTime(1000000);
+startup.pushEventMessage({ ...message, timeMode: 1, timeSeconds: 2208989801 });
+startup.pushCaption({ pts: 45000, delay: 250, dataType: 0, tmd: 15, resolution: 1, data: 'caption' });
+assert.equal(sent.some(m => m.type === 'caption'), false, 'a timed caption waits for PCR');
+startup.updateTime(2 ** 33 / 90 - 250);
+startup.updateTime(749);
+assert.equal(sent.some(m => m.type === 'caption' || m.type === 'eventMessage'), false);
+startup.updateTime(750);
+assert.equal(sent.filter(m => m.type === 'eventMessage').length, 1, 'TOT before PCR advances across wrap');
+assert.equal(sent.filter(m => m.type === 'caption').length, 1, 'PTS and delay survive startup');
+console.log('B62 startup clock tests passed');
+
 // Overlay rectangles come from the application; disjointRects() is cubic in their count.
 const many = Array.from({ length: 5000 }, (_, i) => ({ left: i, top: i, width: 2, height: 2 }));
 const overlays = context.exports.sanitizeVideoOverlays([...many, { left: NaN, top: 0, width: 1, height: 1 }]);
@@ -66,9 +81,39 @@ assert.equal(json(app.appSize), json({ width: 3840, height: 2160 }), 'oversized 
 app.onFrameMessage({ origin, source: app.frame.contentWindow, data: { source: 'b62Application', type: 'videoRect',
     rect: { left: 100, top: 50, width: 640, height: 360 }, above: [] } });
 assert.notEqual(app.videoRect, null, 'video rectangle is placed');
+const askEvent = () => app.onFrameMessage({ origin, source: app.frame.contentWindow,
+    data: { source: 'b62Application', type: 'getEventInformation', id: 1 } });
+askEvent();
 app.onFrameMessage({ origin, source: app.frame.contentWindow, data: { source: 'b62Application', type: 'hello' } });
 assert.equal(app.videoRect, null, 'a new document starts without the previous video rectangle');
 assert.equal(app.videoOverlays.length, 0, 'a new document starts without the previous overlays');
+app.setFollowingEvent(null);
+assert.equal(sent.filter(m => m.id === 1).length, 0, 'old response must not reach a new document in the same frame');
+askEvent();
+app.setFollowingEvent(null);
+assert.equal(sent.filter(m => m.id === 1).length, 1, 'new document can reuse the same request id');
+askEvent();
+app.update(null);
+assert.equal(app.eventInformationTimeout, null, 'closing cancels the pending timer');
+assert.equal(app.eventInformationRequests.length, 0, 'closing releases the old window');
+// A new document asking while the previous document's lookup is still in flight
+// reuses that lookup instead of asking the host again.
+let lookups = 0;
+const asker = new context.exports.B62ApplicationFrame(container, () => {}, () => {}, () => { lookups++; }, () => ({}), () => {});
+asker.update(origin + '/ask.html', 1);
+const ask = id => asker.onFrameMessage({ origin, source: asker.frame.contentWindow,
+    data: { source: 'b62Application', type: 'getEventInformation', id } });
+ask(1);
+asker.onFrameMessage({ origin, source: asker.frame.contentWindow, data: { source: 'b62Application', type: 'hello' } });
+ask(1);
+assert.equal(lookups, 1, 'an in-flight lookup is not repeated');
+sent.length = 0;
+asker.setFollowingEvent(null);
+assert.equal(sent.filter(m => m.id === 1).length, 1, 'the late answer serves the new document once');
+ask(2);
+assert.equal(lookups, 2, 'a new lookup starts after the answer');
+asker.setFollowingEvent(null);
+asker.update(null);
 
 // Waiting messages are bounded even if no NPT reference or due time ever arrives.
 const limit = context.exports.maxQueuedMessages;
@@ -86,4 +131,4 @@ for (let i = 0; i < limit * 3; ++i) {
     app.pushEventMessage({ ...message, timeMode: 1, timeSeconds: 2208988800 + 1000 + 3600, messageId: i, privateData: `utc-${i}` });
 }
 assert.equal(app.eventQueue.length, limit, 'future event messages are capped');
-console.log('B62 application lifecycle tests passed: 22 checks');
+console.log('B62 application lifecycle tests passed: 29 checks');

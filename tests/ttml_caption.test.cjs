@@ -98,6 +98,33 @@ check(() => {
 }, 'a document follows begin and end');
 check(() => {
     const track = new caption.TtmlCaptionTrack();
+    track.push(message(doc([span('先', 1, 3)]), 10000 * 90, { delay: 450 }), null);
+    assert.equal(track.update(10000), false, 'first PCR must not force immediate display');
+    assert.equal(track.update(11449), false);
+    assert.equal(track.update(11450), true);
+    assert.equal(track.state().at, 1);
+    assert.equal(track.update(13450), true);
+    assert.equal(track.state().at, 3);
+    track.reset();
+    track.push(message(doc([span('即')]), null, { tmd: 0b1111, delay: 250 }), null);
+    assert.equal(track.update(20000), true, 'clear the previously shown document');
+    assert.equal(track.state(), null);
+    assert.equal(track.update(20250), true, 'untimed delay starts at first PCR');
+    track.reset();
+    track.push(message(doc([span('旧', 0, 1)]), 30000 * 90), null);
+    track.reset();
+    track.update(30000);
+    assert.equal(track.state(), null, 'reset discards documents waiting for PCR');
+    // 時刻が分からないまま届き続けても上限を超えない
+    track.reset();
+    const limit = caption.maxQueuedDocuments;
+    for (let i = 0; i < limit * 3; i++) track.push(message(doc([span(String(i))]), null, { tmd: 0b1111 }), null);
+    assert.equal(track.waitingForClock.length, limit, 'documents waiting for PCR are capped');
+    for (let i = 0; i < limit * 3; i++) track.push(message(doc([span(String(i), 50, 51)]), 40000 * 90), 40000);
+    assert.equal(track.pending.length, limit, 'future documents are capped');
+}, 'documents arriving before first PCR');
+check(() => {
+    const track = new caption.TtmlCaptionTrack();
     track.update(10000);
     track.push(message(doc([span('一', 0, 10)]), 10000 * 90), 10000);
     track.update(10000);

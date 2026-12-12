@@ -39,6 +39,16 @@ const maxJumpMillis = 10 * 1000;
 // (古いdantto4kで変換した録画など) に変わったとみなしてB24の字幕に戻す。
 // dantto4kは同じ字幕のTTMLとB24を同時に送るので、普段は数ミリ秒しか離れない
 const fallbackMillis = 3 * 1000;
+// 表示を待つ文書の数の上限。時刻が分からないままや、先の時刻の文書が届き続けても
+// メモリを使い切らないよう、古いものから捨てる (古いものは表示されずに入れ替わる)
+export const maxQueuedDocuments = 64;
+
+function pushBounded<T>(queue: T[], item: T) {
+    if (queue.length >= maxQueuedDocuments) {
+        queue.splice(0, queue.length - maxQueuedDocuments + 1);
+    }
+    queue.push(item);
+}
 
 function wrapMillis(diff: number): number {
     diff %= clockPeriodMillis;
@@ -67,8 +77,8 @@ type Entry = {
     plane: TtmlPair,
     // 文書の時刻0に当たる時刻 (PCR、ミリ秒)
     base: number,
-    // 表示を始める時刻 (PCR、ミリ秒)。nullなら次に時刻が分かった時点
-    start: number | null,
+    // 表示を始める時刻 (PCR、ミリ秒)
+    start: number,
     // 時刻制御なし: 届いた文書全体をそのまま表示する
     immediate: boolean,
 };
@@ -83,6 +93,7 @@ export type TtmlCaptionState = {
 // 字幕か文字スーパーの1つ分。新しい文書は、最初の字幕を表示する時刻に前の文書と
 // 入れ替わる。文書の中ではbegin/endの時刻ごとに表示が変わる
 export class TtmlCaptionTrack {
+    private waitingForClock: TtmlCaptionMessage[] = [];
     private pending: Entry[] = [];
     private current: Entry | null = null;
     private nextId = 0;
@@ -90,13 +101,29 @@ export class TtmlCaptionTrack {
     private lastNow: number | null = null;
 
     push(caption: TtmlCaptionMessage, now: number | null) {
+        if (now == null) {
+            // 最初のPCRを待ってからPTSと表示遅延を適用する。
+            pushBounded(this.waitingForClock, caption);
+            return;
+        }
+        this.scheduleWaiting(now);
+        this.schedule(caption, now);
+    }
+
+    private scheduleWaiting(now: number) {
+        if (this.waitingForClock.length === 0) return;
+        for (const caption of this.waitingForClock) this.schedule(caption, now);
+        this.waitingForClock = [];
+    }
+
+    private schedule(caption: TtmlCaptionMessage, now: number) {
         const document = caption.document;
         const plane = ttmlPlaneSize(caption.resolution);
         const id = this.nextId++;
-        if (caption.tmd === tmdNoTimeControl || caption.pts == null || now == null) {
+        if (caption.tmd === tmdNoTimeControl || caption.pts == null) {
             // 時刻制御なし (文字スーパーなど)。届いた時点 (に遅延を足した時刻) で表示する
-            const start = now == null ? null : now + caption.delay;
-            this.pending.push({ id, document, plane, base: start ?? 0, start, immediate: true });
+            const start = now + caption.delay;
+            pushBounded(this.pending, { id, document, plane, base: start, start, immediate: true });
             return;
         }
         const first = (ttmlFirstBegin(document) ?? 0) * 1000;
@@ -107,10 +134,11 @@ export class TtmlCaptionTrack {
             // dantto4kのB24変換と同じ扱い
             base = now - first;
         }
-        this.pending.push({ id, document, plane, base, start: base + first, immediate: false });
+        pushBounded(this.pending, { id, document, plane, base, start: base + first, immediate: false });
     }
 
     reset() {
+        this.waitingForClock = [];
         this.pending = [];
         this.current = null;
         this.lastNow = null;
@@ -122,13 +150,10 @@ export class TtmlCaptionTrack {
             this.reset();
         }
         this.lastNow = now;
+        this.scheduleWaiting(now);
         for (let i = this.pending.length - 1; i >= 0; i--) {
             const entry = this.pending[i];
-            if (entry.start == null || wrapMillis(entry.start - now) <= 0) {
-                if (entry.start == null) {
-                    entry.start = now;
-                    entry.base = now;
-                }
+            if (wrapMillis(entry.start - now) <= 0) {
                 // それより前に届いた文書は、表示されないまま入れ替わる
                 this.current = entry;
                 this.pending.splice(0, i + 1);

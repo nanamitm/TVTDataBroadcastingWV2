@@ -69,13 +69,18 @@ export function parseXMLAIT(xml: string, source: string): Html5AIT | null {
         if (identifier == null || descriptor == null) {
             continue;
         }
-        const orgId = Number.parseInt(text(child(identifier, "orgId")) ?? "", 10);
-        const appId = Number.parseInt(text(child(identifier, "appId")) ?? "", 10);
+        const orgText = text(child(identifier, "orgId")) ?? "";
+        const appText = text(child(identifier, "appId")) ?? "";
+        if (!/^\+?\d+$/.test(orgText) || !/^\+?\d+$/.test(appText)) continue;
+        const orgId = Number(orgText);
+        const appId = Number(appText);
         if (!Number.isInteger(orgId) || orgId < 0 || orgId > 0xffffffff || !Number.isInteger(appId) || appId < 0 || appId > 0xffff) {
             continue;
         }
         const typeElement = child(descriptor, "type");
-        const typeName = typeElement == null ? undefined : text(typeElement.firstElementChild ?? typeElement);
+        const typeChild = typeElement?.firstElementChild;
+        const typeName = typeChild?.localName === "ARIB-HTML5" || typeChild?.localName === "ISDB-HTML"
+            ? typeChild.localName : text(typeChild ?? typeElement);
         const controlCode = controlCodes[(text(child(descriptor, "controlCode")) ?? "").toUpperCase()] ?? 0;
         const priority = Number.parseInt(text(child(descriptor, "priority")) ?? "0", 16);
         let urlBase: string | undefined;

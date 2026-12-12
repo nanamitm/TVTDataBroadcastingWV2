@@ -309,6 +309,8 @@ export class B62ApplicationFrame {
     // 次の番組の情報を待っているgetCurrentEventInformation
     private eventInformationRequests: { source: Window, id: number }[] = [];
     private eventInformationTimeout: number | null = null;
+    // requestFollowingEventの答えを待っている。答えが届くかタイムアウトするまで重ねて問い合わせない
+    private followingEventRequested = false;
 
     // onVideoChangedは映像を出す位置が変わったときに呼ばれる。
     // playRomSoundは受信機内蔵音 (romsound://) を鳴らす。
@@ -395,7 +397,7 @@ export class B62ApplicationFrame {
         if (this.frame == null) {
             return;
         }
-        if (caption.pts == null || this.currentTimeMillis == null) {
+        if (caption.pts == null) {
             this.deliverCaption(caption);
             return;
         }
@@ -409,6 +411,10 @@ export class B62ApplicationFrame {
     // 映像の時刻 (PCR、ミリ秒)
     updateTime(pcrMillis: number) {
         this.currentTimeMillis = pcrMillis;
+        // TOTが先に届いた場合は最初のPCRを補間の起点にする。
+        if (this.broadcastTime != null && this.broadcastTime.pcrMillis == null) {
+            this.broadcastTime.pcrMillis = pcrMillis;
+        }
         this.flushCaptions();
         this.flushEventMessages();
     }
@@ -601,14 +607,20 @@ export class B62ApplicationFrame {
         this.frame?.contentWindow?.postMessage({ source: "b62Host", type: "caption", componentTag: caption.componentTag, payload }, appOrigin);
     }
 
-    // getCurrentEventInformationに答える。followingは次の番組 (分からなければnull)
-    setFollowingEvent(following: B62FollowingEvent | null) {
+    private takeEventInformationRequests() {
         if (this.eventInformationTimeout != null) {
             window.clearTimeout(this.eventInformationTimeout);
             this.eventInformationTimeout = null;
         }
         const requests = this.eventInformationRequests;
         this.eventInformationRequests = [];
+        return requests;
+    }
+
+    // getCurrentEventInformationに答える。followingは次の番組 (分からなければnull)
+    setFollowingEvent(following: B62FollowingEvent | null) {
+        this.followingEventRequested = false;
+        const requests = this.takeEventInformationRequests();
         if (requests.length === 0) {
             return;
         }
@@ -701,6 +713,7 @@ export class B62ApplicationFrame {
     }
 
     private close() {
+        this.takeEventInformationRequests();
         this.captionQueue = [];
         this.eventQueue = [];
         // Keep service-level references, but never replay the old application's
@@ -737,7 +750,11 @@ export class B62ApplicationFrame {
             this.eventInformationRequests.push({ source: ev.source as Window, id: message.id });
             if (this.eventInformationTimeout == null) {
                 this.eventInformationTimeout = window.setTimeout(() => this.setFollowingEvent(null), 1000);
-                this.requestFollowingEvent();
+                // 前の文書のための問い合わせがまだ答えを待っていれば、その答えで新しい要求にも答える
+                if (!this.followingEventRequested) {
+                    this.followingEventRequested = true;
+                    this.requestFollowingEvent();
+                }
             }
         } else if (message.type === "romsound") {
             if (Number.isInteger(message.id)) {
@@ -748,6 +765,8 @@ export class B62ApplicationFrame {
                 this.setKeySet(message.value >>> 0);
             }
         } else if (message.type === "hello") {
+            // 同じiframe内の遷移でも、新しい文書では要求IDが1から始まる。
+            this.takeEventInformationRequests();
             // 新しい文書はまだkeySetを設定しておらず、映像も置いていない。前の文書
             // (トップ画面など) の映像の位置とくり抜きを残すと、映像が小さいまま残る
             this.setKeySet(0);
